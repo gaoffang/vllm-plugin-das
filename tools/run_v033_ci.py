@@ -17,6 +17,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_TESTS = ['tests/vllm033/test_vllm_033_contract.py',
+                'tests/vllm033/test_e4m3_scale_fixture.py',
                 'tests/vllm033/test_package_boundary.py']
 PUBLIC_SELECTOR_TEST = 'tests/vllm033/test_flash_public_selector.py'
 PUBLIC_SELECTOR_CASES = ('normal', 'optional', 'required', 'commit',
@@ -28,7 +29,9 @@ DEVICE_TIERS = ('device', 'device-gfx938')
 INT8_DEVICE_TESTS = ('tests/vllm033/test_aiter_int8_public_hcu.py',
                     'tests/vllm033/test_aiter_int8_ct_graph_hcu.py')
 ATTENTION_DEVICE_TESTS = ('tests/vllm033/test_paged_attention_hcu.py',
+                          'tests/vllm033/test_e4m3_attention_hcu.py',
                           'tests/vllm033/test_qwen4_qsa_hcu.py')
+DENSE_DEVICE_TESTS = ('tests/vllm033/test_distill_qwen_dense_hcu.py',)
 
 
 def _has_hcu_contracts(path):
@@ -60,7 +63,7 @@ def test_files(tier):
     if tier == 'device-gfx938':
         # These installed INT8 and attention contracts admit both HCU
         # targets. Retain gfx938's own DeepGEMM suite as well.
-        candidates.extend(ROOT / name for name in (*INT8_DEVICE_TESTS, *ATTENTION_DEVICE_TESTS)
+        candidates.extend(ROOT / name for name in (*INT8_DEVICE_TESTS, *ATTENTION_DEVICE_TESTS, *DENSE_DEVICE_TESTS)
                           if (ROOT / name).is_file())
     return [p.relative_to(ROOT).as_posix()
             for p in candidates

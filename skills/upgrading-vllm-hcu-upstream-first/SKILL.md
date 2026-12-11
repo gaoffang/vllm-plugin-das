@@ -5,6 +5,11 @@ description: Upgrade or rebase the HCU vLLM plugin against an explicit official 
 
 # Upgrade the HCU plugin upstream first
 
+For the dense DeepSeek-R1-Distill-Llama-70B W8A8 TP2 port, read
+[clean-Core qualification](references/deepseek-llama70b-w8a8-clean-core.md).
+Qualify the existing E4M3 provider at the model's local 32-Q/4-KV/head-128
+geometry; do not introduce MoE/MLA providers or carry unrelated model commits.
+
 Use the requested release, tag or commit; resolve it to an immutable SHA.
 Read the target branch's README and `adapter_extension/README.md` first.
 For v0.33, `adapter_extension` is the production project; repository-root
@@ -23,6 +28,11 @@ of native execution. Retain failed component evidence alongside model results.
 其中区分官方复用、双仓差量、后端 fallback 和历史精度证据，避免重复开发或扩大验收结论。
 
 ## Choose an owner before carrying a patch
+
+For DeepSeek-R1-Distill-Qwen-32B, read [the scoped dense port](references/distill-qwen-v033.md).
+Keep Core Qwen2/loaders/RMSNorm and the requested FLASH_ATTN/E4M3/HND contract;
+port NN physical layout only, retaining official compiled SwiGLU. The old
+HIP SwiGLU override was inactive under the original command's custom-op policy.
 
 - Core owns models, algorithms, scheduling, cache allocation and official
   execution interfaces. Reuse its supported implementation and registries.
