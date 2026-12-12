@@ -1,0 +1,117 @@
+"""CPU contracts for V4 mixed policy and real Core packed expert loading."""
+
+from types import SimpleNamespace
+
+import pytest
+import torch
+from vllm.model_executor.layers.fused_moe import RoutedExperts
+from vllm.model_executor.layers.linear import LinearBase, UnquantizedLinearMethod
+
+from hcu_vllm_das.quantization import dsv4_slimquant as candidate
+from hcu_vllm_das.quantization.dsv4_slimquant_weights import SlimQuantWeights
+
+
+def config():
+    return candidate.HcuDSV4SlimQuantConfig({
+        "quant_method": "slimquant_w4a8", "activation_scheme": "dynamic",
+        "mixed_quantization": dict(candidate.MIXED_POLICY),
+    })
+
+
+@pytest.mark.parametrize("prefix", [
+    "model.layers.0.attn.wo_a", "model.layers.0.attn.compressor.wkv",
+    "model.layers.0.attn.indexer.weights_proj", "model.layers.0.ffn.gate", "lm_head",
+])
+def test_bf16_linears_keep_official_method(prefix):
+    layer = LinearBase.__new__(LinearBase)
+    assert isinstance(config().get_quant_method(layer, prefix), UnquantizedLinearMethod)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("activation_scheme", "static"), ("mixed_quantization", {}),
+    ("ignore", ["lm_head"]), ("mixed_precision", {}),
+])
+def test_foreign_or_incomplete_policy_is_rejected(field, value):
+    raw = {"quant_method": "slimquant_w4a8", "activation_scheme": "dynamic",
+           "mixed_quantization": dict(candidate.MIXED_POLICY), field: value}
+    with pytest.raises(ValueError):
+        candidate.HcuDSV4SlimQuantConfig(raw)
+
+
+@pytest.mark.parametrize("model_type", ["llama", "deepseek_v3", "deepseek_v41", None])
+def test_foreign_model_does_not_override(model_type, monkeypatch):
+    monkeypatch.setattr(candidate, "is_hcu", lambda: True)
+    raw = {"quant_method": "slimquant_w4a8", "mixed_quantization": candidate.MIXED_POLICY}
+    assert candidate.HcuDSV4SlimQuantConfig.override_quantization_method(
+        raw, None, {"model_type": model_type}) is None
+
+
+@pytest.mark.parametrize("architecture,expected", [
+    ("DeepSeekV4MTPModel", True), ("DeepSeekMTPModel", False), (None, False),
+])
+def test_core_intermediate_mtp_identity_is_architecture_scoped(architecture, expected):
+    assert candidate.is_v4({"model_type": "deepseek_mtp", "architectures": [architecture]}) is expected
+
+
+def layer_and_weights(rank=0):
+    layer = RoutedExperts.__new__(RoutedExperts)
+    torch.nn.Module.__init__(layer)
+    layer.global_num_experts = 8
+    layer.quant_config = SimpleNamespace(get_name=lambda: candidate.NAME)
+    layer.quant_method = SimpleNamespace()
+    layer.moe_config = SimpleNamespace(tp_rank=0, is_act_and_mul=True, tp_shard_with_padding=False,
+                                      moe_parallel_config=SimpleNamespace(tp_size=1))
+    layer._fused_shared_expert_quantizer = None
+    layer.expert_map_manager = SimpleNamespace(map_global_to_local=lambda expert: 0 if expert == rank else -1)
+    weights = SlimQuantWeights(layer, 1, 512, 256, layer.weight_loader, {})
+    return layer, weights
+
+
+def load_expert(layer, expert):
+    for shard in ("w1", "w3", "w2"):
+        stem = "w2" if shard == "w2" else "w13"
+        channels, width = (512, 128) if shard == "w2" else (256, 256)
+        for suffix, dtype, shape in (("weight", torch.int8, (channels, width)),
+                                     ("weight_scale", torch.float32, (channels, 1))):
+            name = stem + "_" + suffix
+            parameter = getattr(layer, name)
+            value = 3 if shard == "w1" else 5 if shard == "w3" else 7
+            data = torch.full(shape, value, dtype=dtype)
+            parameter.weight_loader(parameter, data, name, shard, expert)
+
+
+@pytest.mark.parametrize("rank", range(8))
+def test_core_loader_and_pack_preserve_signed_bytes_and_raw_scales(rank):
+    layer, weights = layer_and_weights(rank)
+    for expert in range(8):
+        load_expert(layer, expert)
+    assert len(weights.loaded) == 6
+    assert torch.all(layer.w13_weight[0, :256] == 3)
+    assert torch.all(layer.w13_weight[0, 256:] == 5)
+    assert torch.all(layer.w2_weight_scale == 7)
+    raw_scales = layer.w13_weight_scale.clone(), layer.w2_weight_scale.clone()
+    ops = SimpleNamespace(pack=lambda tensor: tensor,
+                          view_n32=lambda tensor: tensor.view(
+                              1, tensor.shape[2] // 32, tensor.shape[1] // 32, 4, 32, 8))
+    weights.pack(ops)
+    assert weights.state == "ready"
+    torch.testing.assert_close(layer.w13_weight_scale, raw_scales[0], rtol=0, atol=0)
+    torch.testing.assert_close(layer.w2_weight_scale, raw_scales[1], rtol=0, atol=0)
+    weights.bundle.validate(layer.w13_weight, layer.w2_weight,
+                            layer.w13_weight_scale, layer.w2_weight_scale)
+    with pytest.raises(RuntimeError, match="reload"):
+        load_expert(layer, rank)
+
+
+def test_incomplete_checkpoint_cannot_pack():
+    _, weights = layer_and_weights()
+    with pytest.raises(ValueError, match="missing"):
+        weights.pack(None)
+
+
+@pytest.mark.parametrize("dtype,shape", [(torch.float32, (256, 256)), (torch.int8, (256, 128))])
+def test_wrong_checkpoint_geometry_or_dtype_is_rejected(dtype, shape):
+    layer, _ = layer_and_weights()
+    with pytest.raises(ValueError, match="requires"):
+        layer.w13_weight.weight_loader(layer.w13_weight, torch.ones(shape, dtype=dtype),
+                                       "w13_weight", "w1", 0)

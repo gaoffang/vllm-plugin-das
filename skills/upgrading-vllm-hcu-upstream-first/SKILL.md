@@ -9,6 +9,11 @@ For V4 DeepEP auto transport and the Core breakable Graph boundary, read
 [transport ownership and gates](references/dsv4-deepep-auto-v033.md).
 Retain the official capture descriptors and the shared-expert replay lifetime.
 
+For V4 mixed SlimQuant INT4 experts and INT8 attention/shared projections, read
+[the scoped implementation and qualification](references/dsv4-mixed-slimquant-v033.md).
+Keep DP8/EP8, DeepEP auto, E4M3 and probabilistic DSpark5 unchanged. Full
+HumanEval is 160/164 on both v0.28 and this locally validated v0.33 source pair.
+
 For the dense DeepSeek-R1-Distill-Llama-70B W8A8 TP2 port, read
 [clean-Core qualification](references/deepseek-llama70b-w8a8-clean-core.md).
 Qualify the existing E4M3 provider at the model's local 32-Q/4-KV/head-128
