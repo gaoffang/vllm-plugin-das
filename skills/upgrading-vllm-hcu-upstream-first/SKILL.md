@@ -5,6 +5,11 @@ description: Upgrade or rebase the HCU vLLM plugin against an explicit official 
 
 # Upgrade the HCU plugin upstream first
 
+For DeepSeek-R1-0528-W4A8-V2 on BW1100/gfx938 TP8, read
+[existing-path validation and limits](references/deepseek-r1-0528-w4a8-v033.md).
+This is a documentation-only record, not a new runtime port. Preserve the
+original FLASHMLA/E4M3/MTP3 command and the failed strict prefix-output gate.
+
 For the dense DeepSeek-R1-Distill-Llama-70B W8A8 TP2 port, read
 [clean-Core qualification](references/deepseek-llama70b-w8a8-clean-core.md).
 Qualify the existing E4M3 provider at the model's local 32-Q/4-KV/head-128
