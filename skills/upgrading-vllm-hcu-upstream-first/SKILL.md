@@ -5,6 +5,11 @@ description: Upgrade or rebase the HCU vLLM plugin against an explicit official 
 
 # Upgrade the HCU plugin upstream first
 
+For DeepSeek-V4-Flash-0731 Channel-FP8 on gfx938 TP1/DP8/EP, read
+[the clean-Core port and same-protocol v0.28 comparison](references/dsv4-channel-fp8.md).
+Keep Core source unchanged; qualify the paired Adapter/Plugin combination and
+distinguish source-overlay evidence from independently installed serving.
+
 For DeepSeek-V4 Channel-FP8 loader compatibility, read
 [scoped scale aliases and Core ownership](references/dsv4-channel-scales.md).
 For its HT/LL transport and V2 capture lifecycle, read
