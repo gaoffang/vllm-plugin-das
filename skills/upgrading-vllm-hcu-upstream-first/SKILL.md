@@ -5,6 +5,10 @@ description: Upgrade or rebase the HCU vLLM plugin against an explicit official 
 
 # Upgrade the HCU plugin upstream first
 
+For V4 DeepEP auto transport and the Core breakable Graph boundary, read
+[transport ownership and gates](references/dsv4-deepep-auto-v033.md).
+Retain the official capture descriptors and the shared-expert replay lifetime.
+
 For the dense DeepSeek-R1-Distill-Llama-70B W8A8 TP2 port, read
 [clean-Core qualification](references/deepseek-llama70b-w8a8-clean-core.md).
 Qualify the existing E4M3 provider at the model's local 32-Q/4-KV/head-128
