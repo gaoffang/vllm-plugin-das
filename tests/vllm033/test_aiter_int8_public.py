@@ -197,6 +197,23 @@ def qualified_ep2_device(monkeypatch, request):
     return request.param
 
 
+def test_minimax_ep8_only_on_explicit_bw1000(qualified_ep2_device):
+    parallel = ep_config().moe_parallel_config
+    parallel.ep_size = 8
+    actual = config(num_experts=256, experts_per_token=8, hidden_dim=3072,
+                    intermediate_size=1536, num_local_experts=32,
+                    num_logical_experts=256, moe_parallel_config=parallel)
+    for rank in range(8):
+        parallel.ep_rank = rank
+        assert (config_rejection(actual) is None) == (qualified_ep2_device == 'gfx936')
+    for rank in (-1, 8):
+        parallel.ep_rank = rank
+        assert config_rejection(actual) is not None
+    parallel.ep_rank = 0
+    actual.moe_backend = 'auto'
+    assert config_rejection(actual) is not None
+
+
 def test_static_ep2_config_is_admitted_for_qualified_bf16_geometry(qualified_ep2_device):
     from hcu_vllm_das.moe.int8_experts import HcuAiterInt8Experts
     actual = ep_config()

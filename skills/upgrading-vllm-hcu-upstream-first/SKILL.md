@@ -5,6 +5,15 @@ description: Upgrade or rebase the HCU vLLM plugin against an explicit official 
 
 # Upgrade the HCU plugin upstream first
 
+BW1000 MiniMax-M2.5 Channel INT8: let compressed-tensors read the W8A8
+checkpoint, not `slimquant_marlin`. Explicit AITER, BF16 activations, gfx936
+EP8, 256/32 experts, H3072/N1536 and top8 are one profile. Check all ranks,
+linear expert placement and changed-input Graph replay; record vendor fallbacks.
+This does not qualify DP, EPLB, a different device or the BF16 checkpoint.
+The BW1000 v0.33 service and real generation passed; HumanEval 0–99 scored
+92/100, no request errors, eight length stops. All responses included reasoning
+despite `enable_thinking=false`. Do not extrapolate to the 164-task suite.
+
 For DeepSeek-R1-W4A8-V2_6 on nmz gfx938 or 811 BW1000 gfx936, read
 [the combined qualification and checkpoint-scale MOE_C bridge](references/r1-w4a8-gfx936-ep8.md).
 Keep the nmz E4M3/expert-TP and 811 E5M2/EP8 commands and evidence separate.
