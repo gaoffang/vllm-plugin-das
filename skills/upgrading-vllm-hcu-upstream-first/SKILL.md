@@ -26,6 +26,11 @@ The BW1000 v0.33 service and real generation passed; HumanEval 0–99 scored
 92/100, no request errors, eight length stops. All responses included reasoning
 despite `enable_thinking=false`. Do not extrapolate to the 164-task suite.
 
+Qwen3.8-Flash-Next Channel INT8 on BW1000: check *every* split PLE shard for
+the same static symmetric channel INT8 scheme and `int-quantized` format before
+selecting per-row scales. Preserve FP8 and explicit dtype paths. Run
+`tests/vllm033/test_bw1000_ple.py` and inspect actual checkpoint scales.
+
 For DeepSeek-R1-W4A8-V2_6 on nmz gfx938 or 811 BW1000 gfx936, read
 [the combined qualification and checkpoint-scale MOE_C bridge](references/r1-w4a8-gfx936-ep8.md).
 Keep the nmz E4M3/expert-TP and 811 E5M2/EP8 commands and evidence separate.
