@@ -79,7 +79,7 @@ reproduces the same ten failures: two E4M3 MTP/BHSD native cases and eight
 E4M3 metadata cases rejected on gfx936. They are outside this E5M2 fix; no
 new failures were introduced in that comparison.
 
-The paired attention microbenchmark on physical DCU3 measured 24K, batch32
+The paired attention microbenchmark on physical HCU3 measured 24K, batch32
 at approximately 1.86 ms after the fix versus 1.81 ms through the original
 native adapter. The previous guarded 2D implementation measured about
 5.96 ms on the same model geometry. These are attention-only timings;
