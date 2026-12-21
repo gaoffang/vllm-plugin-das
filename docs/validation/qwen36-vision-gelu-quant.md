@@ -10,11 +10,11 @@ The existing `_forward_with_hcu_quanted` and W8A8 GEMM consume the result. A cus
 
 ## Validation status on 2026-12-10
 
-- The final 3D/launch-tuned implementation passed 40 dispatch/FakeTensor/HCU operand tests and 3 worker inventory tests in the original DTK2610 runtime on physical DCU3.
+- The final 3D/launch-tuned implementation passed 40 dispatch/FakeTensor/HCU operand tests and 3 worker inventory tests in the original DTK2610 runtime on physical HCU3.
 - Additional qualification passed 28 shape/distribution/enumeration cases with bitwise-identical INT8 operands and FP32 scales, plus CUDA Graph replay. Large inputs include 262144 rows (over 2 GiB of BF16 input).
-- The independent 32768-token-budget full550 control completed in 1081.0 s, 564 calls, zero errors/preemptions, and all three client/server counter audits passed. The same-DCU3 65535 baseline took 1071.3 s; reducing the budget did not improve throughput.
+- The independent 32768-token-budget full550 control completed in 1081.0 s, 564 calls, zero errors/preemptions, and all three client/server counter audits passed. The same-HCU3 65535 baseline took 1071.3 s; reducing the budget did not improve throughput.
 - SSH access was interrupted around 18:24 and recovered by 19:27 CST. The completed control and preceding-revision qualification were retained. Initial import/shape guard failures were corrected and all final tests rerun; failed attempts remain in the evidence directory.
-- Final same-source DCU3 full550 acceptance passed: off 1071.8 s, on 1045.8 s, +2.486% rows/s and calls/s. Both had 567 calls and 17 rechecks, zero errors/preemptions; request/input/output counters reconciled exactly. Output tokens were 175765 versus 173547; status agreement was 543/550, without human accuracy labels.
+- Final same-source HCU3 full550 acceptance passed: off 1071.8 s, on 1045.8 s, +2.486% rows/s and calls/s. Both had 567 calls and 17 rechecks, zero errors/preemptions; request/input/output counters reconciled exactly. Output tokens were 175765 versus 173547; status agreement was 543/550, without human accuracy labels.
 - Fixed-output real-image mean latency fell 83.1085 -> 80.9599 s (-2.585%). Separate prefill traces covered identical 72809280 vision rows: original GELU+quant 4.3685 s versus fused 2.2212 s; independent width-4304 quantization disappeared, confirming GEMM consumed prequantized inputs.
 - All vLLM Python/native hashes match the validated baseline; all 461 DAS Python files match frozen functional commit 76c121b2, and original hcu_ops is preserved. Off/on source and native manifests are identical. Both had the same 26.98 GiB KV budget and 1300 MHz active core-clock samples.
 

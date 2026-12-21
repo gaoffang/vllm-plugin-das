@@ -6,7 +6,7 @@ The installed native GEMM bias argument was probed first. It did not preserve th
 
 `VLLM_HCU_VISION_GELU_QUANT=1` retains the previous optimization; `VLLM_HCU_VISION_BIAS_GELU_QUANT=1` additionally enables this candidate. The bias switch defaults off. Eligibility requires the original ColumnParallelLinear, TP1, BF16 contiguous input/bias, the audited SlimQuant linear method, no skipped/returned bias and no module forward hooks. Unsupported output consumers restore the BF16 bias before the original activation path. Validation targets the existing custom-quantization-enabled runtime; other master-off combinations require further guard audit before general recommendation.
 
-Completed evidence on physical DCU3, 2026-12-10:
+Completed evidence on physical HCU3, 2026-12-10:
 
 - 58 functionality/numerical/Graph tests passed, including regression of the previous no-bias path and >2 GiB inputs. INT8 operands and FP32 scales match the original operations bitwise.
 - Alternating-order bias+GELU+quant microbenchmark at 262144 rows: 15.1416 ms -> 9.9898 ms, 1.5157x.
