@@ -212,7 +212,7 @@ class CustomAllreduce:
             # path fails closed to HCCL unless the operator opts in.
             logger.warning(
                 "Custom allreduce is disabled because the devices are not "
-                "fully connected (PCIe, no XGMI). HCCL will be used instead. "
+                "fully connected (PCIe, no high-speed interconnect). HCCL will be used instead. "
                 "To enable the PCIe custom allreduce kernel anyway, set "
                 "%s=1.",
                 PCIE_CUSTOM_ALLREDUCE_ENV,
