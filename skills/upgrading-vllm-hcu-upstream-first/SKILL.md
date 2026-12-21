@@ -778,3 +778,24 @@ For MiMo-V2-Flash Channel INT8 EP8, read [MiMo migration and validation](referen
 
 Read [current command and Core dependency](../../docs/validation/mimo-e5m2-current/README.md).
 The older score belongs to a separate configuration; distinguish CLI backend from actual kernel.
+
+## BGE Reranker Encoder-Only Flash on vLLM 0.33
+
+The `bge-reranker-v2-m3` path uses encoder-only, bidirectional attention. The
+production owner is `adapter_extension/src/hcu_vllm_das/attention/flash_attn.py`.
+The HCU Flash backend admits `encoder` and `encoder_only` only for ordinary
+full attention; the decoder path and its paged KV-cache ABI remain unchanged.
+Encoder execution uses the vendor varlen Flash ABI with identical query/key
+sequence offsets and `causal=False`. Sliding windows, sinks, MLA and sparse
+attention remain rejected.
+
+Validated checkpoint and command:
+
+```text
+/llm-models/BAAI/bge-reranker-v2-m3
+vllm serve /llm-models/BAAI/bge-reranker-v2-m3 --host 127.0.0.1 --port 8253 --trust-remote-code --tensor-parallel-size 1 --dtype bfloat16 --attention-backend FLASH_ATTN --max-model-len 8192 --max-num-batched-tokens 16384 --max-num-seqs 64
+```
+
+The service returned `/v1/models`; the fixed rerank suite produced Top-1
+`3/3` with zero request errors. The validation used the production Flash
+implementation rather than a `sitecustomize` overlay.
