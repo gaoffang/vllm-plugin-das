@@ -301,7 +301,7 @@ def test_reload_metadata_releases_layer_and_rebinds_loader(monkeypatch):
     assert replacement.loaded == ("w2_weight_packed", "w2", 0)
 
 
-@pytest.mark.parametrize("omit", [None, ("w3", "scale"), ("w1", "shape"), ("w2", "packed")])
+@pytest.mark.parametrize("omit", [None, "whole_layer", ("w3", "scale"), ("w1", "shape"), ("w2", "packed")])
 def test_w4a16_layerwise_reload_requires_fresh_shards(monkeypatch, omit):
     from vllm.model_executor.model_loader.reload import layerwise
 
@@ -332,10 +332,22 @@ def test_w4a16_layerwise_reload_requires_fresh_shards(monkeypatch, omit):
     layerwise.initialize_layerwise_reload(layer)
 
     def reload():
-        load(2, omit)
+        if omit != "whole_layer":
+            load(2, omit)
         layerwise.finalize_layerwise_processing(layer, None)
 
-    if omit is None:
+    if omit == "whole_layer":
+        original = layer.w13_weight_scale
+        assert original.is_meta
+        with pytest.raises(ValueError, match="missing expert layer"):
+            reload()
+        assert len(packed) == 1 and torch.all(layer.w13_weight_scale == 1)
+        assert not layerwise.get_layerwise_info(layer).can_load()
+        layerwise.initialize_layerwise_reload(layer)
+        load(3)
+        layerwise.finalize_layerwise_processing(layer, None)
+        assert len(packed) == 2 and torch.all(packed[1] == 3)
+    elif omit is None:
         reload()
         assert len(packed) == 2 and torch.all(packed[1] == 2)
     else:

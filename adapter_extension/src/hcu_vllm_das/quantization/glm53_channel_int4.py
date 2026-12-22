@@ -209,6 +209,34 @@ class Glm53W4A16Method(_CheckpointInputs, CompressedTensorsWNA16MoEMethod):
         # Core counts both gate and up writes to the same shape parameter.
         shape = layer.w13_weight_shape
         shape.weight_loader_numel = 2 * shape.numel()
+        self._guard_empty_checkpoint(layer)
+
+    @staticmethod
+    def _guard_empty_checkpoint(layer):
+        # Core skips process_weights_after_loading and restores the old tensors
+        # when a whole layer is absent. A GLM checkpoint must cover every expert
+        # layer. Kernel-format in-place updates do not enter this lifecycle.
+        from vllm.model_executor.model_loader.reload.layerwise import get_layerwise_info
+
+        info = get_layerwise_info(layer)
+        reset = info.reset
+        if getattr(reset, "_glm_checked", False):
+            return
+        # The reload registry uses weak keys. Do not capture layer or method.
+        name = getattr(layer, "layer_name", "GLM W4A16")
+
+        def checked_reset():
+            missing = (info.kernel_tensors is not None and info.can_load()
+                       and info.load_numel_total > 0 and info.load_numel == 0)
+            reset()
+            if missing:
+                raise ValueError(
+                    f"GLM INT4 missing expert layer {name} during checkpoint reload. "
+                    "Reload the complete model before serving."
+                )
+
+        checked_reset._glm_checked = True
+        info.reset = checked_reset
 
     def _setup_kernel(self, layer):
         from vllm.model_executor.model_loader.reload import layerwise
