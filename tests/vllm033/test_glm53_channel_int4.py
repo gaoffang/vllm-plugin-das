@@ -41,6 +41,43 @@ def profile(flash):
     return NS(model_type="glm5_next", text_config=text) if flash else text
 
 
+def test_auto_admission_requires_glm_channel_schema(monkeypatch):
+    select = owner.Glm53PackedConfig.override_quantization_method
+    monkeypatch.setattr(owner, 'current_platform', NS(device_name='hcu'))
+    monkeypatch.setattr(owner, 'optional_custom_ops_allowed', lambda: True)
+    config = checkpoint()
+    groups = config['config_groups']
+    groups['group_int4'] = groups.pop('packed')
+    target = profile(False)
+    assert select(config, None, hf_config=target) == owner.QUANTIZATION
+    target.model_type = 'deepseek_mtp'
+    target.architectures = ['DeepSeekMTPModel']
+    assert select(config, 'compressed-tensors', hf_config=target) == owner.QUANTIZATION
+    target.architectures = ['OtherDraft']
+    assert select(config, None, hf_config=target) is None
+    groups['group_int4']['input_activations']['dynamic'] = False
+    assert select(config, None, hf_config=profile(False)) is None
+
+
+def test_gfx938_ep8_owns_complete_experts(monkeypatch):
+    config, layer = setup(monkeypatch)
+    monkeypatch.setattr(owner, '_device_architecture', lambda: 'gfx938')
+    monkeypatch.setattr(owner, 'optional_custom_ops_allowed', lambda: True)
+    config.parallel_config.tensor_parallel_size = 8
+    config.parallel_config.all2all_backend = 'allgather_reducescatter'
+    config.speculative_config = NS(method='mtp', num_speculative_tokens=3)
+    moe = layer.moe_config
+    moe.moe_parallel_config.use_ep = True
+    moe.moe_parallel_config.ep_size = 8
+    moe.moe_parallel_config.tp_size = 1
+    moe.intermediate_size_per_partition = 2048
+    moe.num_local_experts = 32
+    owner._validate(config, moe)
+    moe.num_local_experts = 256
+    with pytest.raises(ValueError):
+        owner._validate(config, moe)
+
+
 @pytest.mark.parametrize("flash", [False, True])
 def test_explicit_only(flash):
     hf = profile(flash)

@@ -244,7 +244,11 @@ class HYV4FlashChannelW4A8Method(FusedMoEMethodBase):
     ):
         p = self.moe.moe_parallel_config
         if p.use_ep:
-            if not (self._supports_ep and self.moe.ep_size == 4
+            glm_ep = (self._supports_ep and self.moe.ep_size == 8 and self.moe.tp_size == 1
+                      and self.moe.num_logical_experts == 256 and self.moe.experts_per_token == 8
+                      and num_experts == 32 and hidden_size == 6144 and intermediate_size_per_partition == 2048
+                      and layer.expert_placement_strategy == 'linear')
+            if not glm_ep and not (self._supports_ep and self.moe.ep_size == 4
                     and self.moe.tp_size == 1 and self.moe.num_logical_experts == 512
                     and self.moe.experts_per_token == 16 and num_experts == 128
                     and hidden_size == intermediate_size_per_partition == 1536

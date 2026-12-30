@@ -124,6 +124,9 @@ execution. Keep its real-weight serving and full-evaluation gates separate.
 
 ## vLLM 0.33 MiniMax / GLM 迁移案例
 
+BW1100 的 GLM-5.3 EP/MTP 与 Flash 候选适配，见
+[并行布局、量化和验证边界](references/glm-bw1100-v033.md)。
+
 迁移 MiniMax-M3、MiniMax-M2.5 Channel INT8 或 GLM-5.3 Channel FP8 时，先读
 [已验证模型的迁移方法与边界](references/validated-model-ports-v033.md)。
 其中区分官方复用、双仓差量、后端 fallback 和历史精度证据，避免重复开发或扩大验收结论。

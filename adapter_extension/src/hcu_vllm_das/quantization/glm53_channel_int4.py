@@ -28,6 +28,10 @@ _GROUP_SIZE = 128
 def _profile(hf, *, worker=False):
     text = getattr(hf, "text_config", hf)
     family = getattr(hf, "model_type", None)
+    if family == 'deepseek_mtp' and getattr(hf, 'architectures', []) in (
+        ['DeepseekV32MTPModel'], ['DeepSeekMTPModel'],
+    ):
+        family = 'glm_moe_dsa'
     # Glm5NextForConditionalGeneration passes only text_config to its
     # registered inner model. Retain the outer check at CLI admission.
     if (worker and text is hf and family == "glm5_next_text"
@@ -38,6 +42,7 @@ def _profile(hf, *, worker=False):
         (family, getattr(text, "model_type", None),
          getattr(text, "num_hidden_layers", None), shape) not in (
             ("glm_moe_dsa", "glm_moe_dsa", 78, (6144, 256)),
+            ("glm_moe_dsa", "deepseek_mtp", 78, (6144, 256)),
             ("glm5_next", "glm5_next_text", 45, (4096, 288)),
         )
         or getattr(text, "moe_intermediate_size", None) != 2048
@@ -51,6 +56,22 @@ def _profile(hf, *, worker=False):
 def _validate(config, moe):
     p = moe.moe_parallel_config
     offload = config.offload_config
+    if (optional_custom_ops_allowed() and current_platform.device_name == 'hcu'
+            and _device_architecture() == 'gfx938' and p.use_ep
+            and p.tp_size == p.dp_size == p.pcp_size == p.sp_size == 1
+            and p.ep_size == 8 and not p.enable_eplb
+            and getattr(config.parallel_config, 'tensor_parallel_size', None) == 8
+            and config.parallel_config.pipeline_parallel_size == 1
+            and config.parallel_config.all2all_backend == 'allgather_reducescatter'
+            and getattr(config.speculative_config, 'method', None) == 'mtp'
+            and getattr(config.speculative_config, 'num_speculative_tokens', None) == 3
+            and config.load_config.load_format in ('auto','safetensors')
+            and (offload is None or (offload.uva.cpu_offload_gb == 0 and offload.prefetch.offload_group_size == 0))
+            and moe.moe_backend == 'aiter' and moe.in_dtype == torch.bfloat16
+            and moe.activation == MoEActivation.SILU and not moe.has_bias and not moe.is_lora_enabled
+            and (moe.hidden_dim, moe.intermediate_size_per_partition, moe.experts_per_token,
+                 moe.num_logical_experts, moe.num_local_experts) == (6144, 2048, 8, 256, 32)):
+        return
     if not (
         optional_custom_ops_allowed() and current_platform.device_name == "hcu"
         and _device_architecture() == "gfx936"
@@ -90,6 +111,21 @@ class Glm53PackedConfig(CompressedTensorsConfig):
 
     @classmethod
     def override_quantization_method(cls, hf_quant_cfg, user_quant, *, hf_config=None):
+        if (user_quant in (None, 'compressed-tensors') and isinstance(hf_quant_cfg, dict)
+                and current_platform.device_name == 'hcu' and optional_custom_ops_allowed()
+                and hf_quant_cfg.get('quant_method') == 'compressed-tensors'
+                and hf_quant_cfg.get('format') == 'pack-quantized'
+                and getattr(hf_config, 'model_type', None) in ('glm_moe_dsa', 'deepseek_mtp')
+                and getattr(hf_config, 'hidden_size', None) == 6144
+                and isinstance(hf_quant_cfg.get('config_groups'), dict)):
+            from .ct_w4a8_schema import schema_matches
+            group = hf_quant_cfg['config_groups'].get('group_int4')
+            if isinstance(group, dict) and schema_matches(group.get('weights'), group.get('input_activations')):
+                try:
+                    _profile(hf_config)
+                except ValueError:
+                    return None
+                return QUANTIZATION
         if user_quant != QUANTIZATION:
             return None
         _profile(hf_config)
@@ -107,6 +143,8 @@ class Glm53PackedConfig(CompressedTensorsConfig):
                 or self.online_quantization_config is not None):
             raise ValueError("GLM INT4 does not support CT KV, transform or online quantization")
         self._add_fused_moe_to_target_scheme_map()
+        if moe.moe_parallel_config.use_ep and ('.layers.78.' in prefix or prefix.startswith('model.decoder.')):
+            prefix = 'model.decoder.mlp.experts'
         projections = (layer.ckpt_gate_proj_name, layer.ckpt_up_proj_name, layer.ckpt_down_proj_name)
         first = self.get_scheme_dict(layer, f"{prefix}.0.{projections[0]}")
         if not first or any(
@@ -195,7 +233,7 @@ class _CheckpointInputs:
         inputs = tuple(self._inputs(layer))
         missing = 0
         for name, param in inputs:
-            expected = self.moe.num_logical_experts * (2 if name.startswith("w13_") else 1)
+            expected = self.moe.num_local_experts * (2 if name.startswith("w13_") else 1)
             missing += expected - len(param.__dict__.pop("_glm_loaded_shards", ()))
         if missing:
             raise ValueError(f"GLM INT4 incomplete expert checkpoint ({missing} missing)")
@@ -231,6 +269,10 @@ class Glm53W4A16Method(_CheckpointInputs, CompressedTensorsWNA16MoEMethod):
 
 
 class Glm53PackedMethod(_CheckpointInputs, HYV4FlashAiterW4A8Method):
+    @property
+    def _partitions(self):
+        return 1
+
     def _admit_graph(self, config):
         mode = config.compilation_config.cudagraph_mode
         if mode == CUDAGraphMode.NONE:
@@ -240,5 +282,8 @@ class Glm53PackedMethod(_CheckpointInputs, HYV4FlashAiterW4A8Method):
         return True
 
     def _check_graph_worker(self, device):
+        if (self.moe.moe_parallel_config.use_ep and self.moe.ep_size == 8
+                and self.moe.tp_size == 1 and device.index == torch.cuda.current_device()):
+            return
         if device.index != torch.cuda.current_device() or self.moe.tp_size != 8:
             raise RuntimeError("GLM W4A8 graph capture requires local TP8 weights")

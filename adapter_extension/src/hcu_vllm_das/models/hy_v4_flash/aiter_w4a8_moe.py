@@ -238,10 +238,11 @@ class HYV4FlashAiterW4A8Method(HYV4FlashChannelW4A8Method):
             # The AITER sorter consumes global IDs and a canonical -1/local
             # map. Reject 0/1 masks and shuffled ownership before capture.
             mapping = layer.expert_map
-            start = self.moe.ep_rank * 128
-            expected = torch.full((512,), -1, dtype=torch.int32,
+            local_count = self.moe.num_local_experts
+            start = self.moe.ep_rank * local_count
+            expected = torch.full((self.moe.num_logical_experts,), -1, dtype=torch.int32,
                                   device=layer.w13_weight_packed.device)
-            expected[start:start + 128] = torch.arange(128, device=expected.device)
+            expected[start:start + local_count] = torch.arange(local_count, device=expected.device)
             if (mapping is None or mapping.dtype != torch.int32
                     or mapping.device != expected.device or not mapping.is_contiguous()
                     or not torch.equal(mapping, expected)):
@@ -487,7 +488,7 @@ class HYV4FlashAiterW4A8Method(HYV4FlashChannelW4A8Method):
         if triton:
             if self._expert_parallel:
                 # The CT reader expects local IDs and -1 for every remote route.
-                torch._assert_async(torch.all((topk_ids >= -1) & (topk_ids < 512)),
+                torch._assert_async(torch.all((topk_ids >= -1) & (topk_ids < self.moe.num_logical_experts)),
                                     'W4A8 EP expert ID out of range')
                 local = topk_ids - self.moe.ep_rank * self._experts
                 topk_ids = torch.where((local >= 0) & (local < self._experts), local, -1)
