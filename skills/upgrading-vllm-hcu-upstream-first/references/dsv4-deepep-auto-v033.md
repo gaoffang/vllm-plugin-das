@@ -9,6 +9,13 @@ Use the real Core descriptor: HT for prefill/PIECEWISE, LL for FULL decode.
 Keep distinct 512-token PIECEWISE and 384-token FULL capacities. Do not infer
 decode from a small token count or spoof the process-wide capture predicate.
 
+The MTP draft owns separate prefill and decode managers. Both must carry the
+Core descriptor around the forward callback, just like the target manager.
+Core invokes FULL warmup and graph construction with runtime mode NONE; losing
+the descriptor sends a host-polling HT dispatch into capture. For Channel FP8
+DP8/EP8 MTP3, verify both draft capture phases, service readiness and live
+generation without changing the engine timeout or forcing all traffic to LL.
+
 HT dispatch needs host-visible dynamic counts. Use Core's
 `eager_break_during_capture` around that kernel with static routed and shared
 outputs; keep surrounding segments and FULL/LL captured. Consume the real

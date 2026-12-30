@@ -194,6 +194,65 @@ def test_capture_factory_carries_descriptor_in_warmup_and_capture_and_resets():
                     (False, CUDAGraphMode.NONE, CUDAGraphMode.FULL)]
 
 
+def test_mtp_graph_factory_is_instance_local_and_scopes_both_managers(monkeypatch):
+    from hcu_vllm_das.dsv4_runner import (
+        CaptureIntentManager, HcuV4MTPGraphManager, _bind_mtp_graph_factory,
+    )
+    from vllm.v1.worker.gpu.spec_decode.mtp.speculator import MTPSpeculator
+    from vllm.v1.worker.gpu.spec_decode.target_dependent_ar.cudagraph_utils import (
+        SpeculatorCudaGraphManager,
+    )
+
+    draft = object.__new__(MTPSpeculator)
+    draft.vllm_config = SimpleNamespace()
+    draft.device = 'cpu'
+    draft.num_speculative_steps = 3
+    original = MTPSpeculator.init_cudagraph_manager
+    monkeypatch.setattr(SpeculatorCudaGraphManager, '__init__', lambda self, *args, **kwargs: None)
+    _bind_mtp_graph_factory(draft)
+    draft.init_cudagraph_manager(CUDAGraphMode.FULL_DECODE_ONLY)
+    assert MTPSpeculator.init_cudagraph_manager is original
+    assert original.__globals__['SpeculatorCudaGraphManager'] is SpeculatorCudaGraphManager
+    for manager in (draft.prefill_cudagraph_manager, draft.decode_cudagraph_manager):
+        assert type(manager) is HcuV4MTPGraphManager
+        assert isinstance(manager, CaptureIntentManager)
+    other = SimpleNamespace()
+    _bind_mtp_graph_factory(other)
+    assert not vars(other)
+
+
+@pytest.mark.parametrize('query_len', [4, 1])
+@pytest.mark.parametrize('intent', [CUDAGraphMode.FULL, CUDAGraphMode.PIECEWISE])
+def test_mtp_capture_dispatches_by_descriptor_not_runtime_mode(monkeypatch, query_len, intent):
+    from hcu_vllm_das.dsv4_graph import capture_mode
+    from hcu_vllm_das.dsv4_runner import HcuV4MTPGraphManager
+    from vllm.v1.worker.gpu.cudagraph_utils import CudaGraphManager
+    from vllm.v1.worker.gpu.spec_decode.target_dependent_ar import cudagraph_utils
+
+    manager = object.__new__(HcuV4MTPGraphManager)
+    manager.decode_query_len = query_len
+    manager.vllm_config = SimpleNamespace(
+        num_speculative_tokens=3, parallel_config=SimpleNamespace(data_parallel_size=8),
+    )
+    descriptor = SimpleNamespace(cg_mode=intent, num_reqs=2, num_tokens=query_len * 2,
+                                 max_query_len=None, uniform_token_count=query_len)
+    seen = []
+
+    def emulate_capture(self, factory, progress_bar_desc):
+        for warmup in (True, False):
+            factory(descriptor, warmup=warmup)(CUDAGraphMode.NONE)
+            assert capture_mode() is None
+
+    def forward(num_reqs, tokens, metadata, slots, dp_tokens, mode, **kwargs):
+        context = SimpleNamespace(cudagraph_runtime_mode=mode, batch_descriptor=BatchDescriptor(tokens))
+        seen.append(candidate.use_low_latency(context, 256, token_rows=tokens, full_decode_only=True))
+
+    monkeypatch.setattr(CudaGraphManager, 'capture', emulate_capture)
+    monkeypatch.setattr(cudagraph_utils, 'prepare_inputs_to_capture', lambda *args, **kwargs: (None, None))
+    manager.capture(forward, None, None, None, None, None)
+    assert seen == [intent == CUDAGraphMode.FULL] * 2
+
+
 def test_runner_factory_does_not_rebind_core_manager_or_modify_core_method():
     from hcu_vllm_das.dsv4_runner import HcuV4GraphManager, HcuV4ModelRunner
     from vllm.v1.worker.gpu.cudagraph_utils import ModelCudaGraphManager
