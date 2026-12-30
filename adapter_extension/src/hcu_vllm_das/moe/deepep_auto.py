@@ -213,6 +213,11 @@ def build_auto_kernel(method, layer):
         num_dispatchers=ll_prepare.num_dispatchers(),
     )
     ht_packed = runtime.pack_channel_weights(*raw, layout="contiguous")
+    if ht_packed is not ll_packed:
+        ll_packed = runtime.share_matching_channel_weights(ht_packed, ll_packed)
+        if ll_packed.w1 is ht_packed.w1:
+            logger.info_once("DeepEP auto: sharing byte-identical HT/LL Channel-FP8 expert weights")
+    del ll_raw
     for name, tensor in zip(
         ("w13_weight", "w2_weight", "w13_weight_scale", "w2_weight_scale"),
         (ht_packed.w1, ht_packed.w2, ht_packed.s1, ht_packed.s2),

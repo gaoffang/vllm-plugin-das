@@ -11,6 +11,30 @@ from vllm.forward_context import BatchDescriptor
 from vllm.platforms.interface import Platform
 
 
+@pytest.mark.parametrize('changed', [None, 'w1', 'w2'])
+def test_channel_fp8_shared_pack_requires_exact_bytes(monkeypatch, changed):
+    import torch
+    from hcu_vllm_das.moe import channel_fp8_runtime as runtime
+
+    def pack(weight, layout):
+        experts, width, inner = weight.shape
+        return weight.view(runtime._physical_shape(experts, width, inner, 6))
+
+    monkeypatch.setattr(runtime, '_provider_pack', pack)
+    raw = (torch.full((1, 128, 64), 127, dtype=torch.uint8).view(torch.float8_e4m3fn),
+           torch.zeros(1, 64, 64, dtype=torch.float8_e4m3fn), torch.ones(1, 128), torch.ones(1, 64))
+    high = runtime.pack_channel_weights(*raw, layout='contiguous')
+    low = runtime.pack_channel_weights(*(tensor.clone() for tensor in raw), layout='masked',
+                                       max_tokens=256, num_dispatchers=8)
+    if changed:
+        getattr(low, changed).view(torch.uint8).flatten()[-1] = 1
+    result = runtime.share_matching_channel_weights(high, low)
+    assert result.layout == 'masked' and result.s1 is low.s1 and result.s2 is low.s2
+    assert (result.w1 is high.w1) == (changed is None)
+    assert (result.w2 is high.w2) == (changed is None)
+    result.validate(result.w1, result.w2, result.s1, result.s2)
+
+
 def test_rdma_hint_checks_intermediate_capacities_not_only_final(monkeypatch):
     import deep_ep
 

@@ -2,7 +2,7 @@
 """Owned Channel-FP8 DeepGEMM HT/LL experts and physical-layout contract."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import torch
 import vllm.model_executor.layers.fused_moe.modular_kernel as mk
 from vllm.model_executor.layers.fused_moe.activation import MoEActivation
@@ -94,6 +94,20 @@ def pack_channel_weights(w1, w2, s1, s2, *, layout, prior=None, max_tokens=None,
     s1, s2 = s1.view(e, two_n), s2.view(e, k)
     tensors = (p1, p2, s1, s2)
     return ChannelFP8PackedWeights(*tensors, layout, (e, two_n, n, k), tuple(_witness(t) for t in tensors))
+
+
+def share_matching_channel_weights(contiguous, masked):
+    """Share only byte-identical packed FP8 weights; keep delegate-specific scales."""
+    if contiguous.logical_shape != masked.logical_shape:
+        return masked
+    for high, low in ((contiguous.w1, masked.w1), (contiguous.w2, masked.w2)):
+        if (high.shape != low.shape or high.stride() != low.stride()
+                or high.dtype != low.dtype or high.device != low.device
+                or not torch.equal(high.view(torch.uint8), low.view(torch.uint8))):
+            return masked
+    tensors = (contiguous.w1, contiguous.w2, masked.s1, masked.s2)
+    return replace(masked, w1=contiguous.w1, w2=contiguous.w2,
+                   witnesses=tuple(_witness(tensor) for tensor in tensors))
 
 
 def validate_packed_layout(weight, packed):

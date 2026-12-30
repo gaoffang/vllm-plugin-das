@@ -16,6 +16,13 @@ the descriptor sends a host-polling HT dispatch into capture. For Channel FP8
 DP8/EP8 MTP3, verify both draft capture phases, service readiness and live
 generation without changing the engine timeout or forcing all traffic to LL.
 
+Channel-FP8 Marlin packers may mutate inputs. Start both from independent raw
+bytes, then compare the actual packed gate/up and down tensors byte for byte.
+Only matching pairs share storage, with separate scale and layout metadata.
+This preserves the v0.28 shared-layout optimization without assuming that
+different DeepGEMM builds produce interchangeable layouts. Verify the real
+post-profile KV budget with the original utilization, not just weight loading.
+
 HT dispatch needs host-visible dynamic counts. Use Core's
 `eager_break_during_capture` around that kernel with static routed and shared
 outputs; keep surrounding segments and FULL/LL captured. Consume the real
