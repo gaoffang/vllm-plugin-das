@@ -127,6 +127,9 @@ class Glm53ChannelMethod(CompressedTensorsW8A8Fp8MoEMethod):
         if self.prepared is not None and self.prepared.is_current(tensors):
             return
         selected = common.shared_config(problem(1), use_shuffle=True, solution_type=None)
+        self._bind_weights(layer, tensors, selected)
+
+    def _bind_weights(self, layer, tensors, selected):
         self.prepared=common.prepare_weights(*tensors,selected).copy_into(tensors)
         # Core creates raw staging parameters during checkpoint reload, then
         # restores Graph-owned kernel storage. Pack the new checkpoint first,

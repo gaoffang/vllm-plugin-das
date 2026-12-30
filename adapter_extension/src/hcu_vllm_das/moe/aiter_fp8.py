@@ -423,11 +423,19 @@ def run(
     *,
     output=None,
     routed_scaling_factor=1.0,
+    expert_map=None,
 ):
     """Execute one selected backend; no silent layout swap, packing or fallback."""
     import torch
 
     problem = config.problem
+    if expert_map is not None and (
+        config.vendor_config.solution_type != 'triton'
+        or expert_map.dtype != torch.int32 or expert_map.ndim != 1
+        or not expert_map.is_contiguous() or expert_map.device != hidden_states.device
+        or expert_map.numel() <= problem.experts
+    ):
+        raise ValueError('Expected a global-to-local int32 map for AITER Triton EP')
     if _definition_key(config.vendor_config) != config.definition_key:
         raise ValueError("Resolved AITER config was mutated")
     if config.layout_key != prepared.layout_key:
@@ -477,8 +485,8 @@ def run(
         w1_scale=prepared.s1,
         w2_scale=prepared.s2,
         block_shape=None,
-        global_num_experts=problem.experts,
-        expert_map=None,
+        global_num_experts=problem.experts if expert_map is None else expert_map.numel(),
+        expert_map=expert_map,
         routed_scaling_factor=routed_scaling_factor,
         use_weight_shuffle=bool(config.vendor_config.need_shuffle),
         output_dtype=problem.dtype,

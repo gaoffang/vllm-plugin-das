@@ -45,7 +45,11 @@ class Glm5NextPDConfig(CompressedTensorsConfig):
 
         cfg = get_current_vllm_config()
         role = pd_role(cfg)
-        if role is None or _device_architecture() != "gfx938":
+        local_dp = False
+        if role is None and isinstance(layer, RoutedExperts) and cfg.kv_transfer_config is None:
+            from hcu_adapter.kernels.vllm_sparse_flashmla_dtk import _glm5next_packed_nope
+            local_dp = _glm5next_packed_nope(cfg, _device_architecture())
+        if (role is None and not local_dp) or _device_architecture() != "gfx938":
             return super().get_quant_method(layer, prefix)
         if not isinstance(layer, RoutedExperts):
             method = super().get_quant_method(layer, prefix)
@@ -54,7 +58,7 @@ class Glm5NextPDConfig(CompressedTensorsConfig):
         expected = (1, 1, 8, 8) if role == "kv_producer" else (1, 8, 8, 1)
         moe = layer.moe_config
         p = moe.moe_parallel_config
-        if not (moe.moe_backend == "deep_gemm" and p.use_ep
+        if not local_dp and not (moe.moe_backend == "deep_gemm" and p.use_ep
                 and p.all2all_backend == "deepep_low_latency"
                 and (p.tp_size, p.dp_size, p.ep_size, p.pcp_size) == expected
                 and moe.num_logical_experts == 288 and not p.enable_eplb):
@@ -71,6 +75,9 @@ class Glm5NextPDConfig(CompressedTensorsConfig):
             x is not None for x in (self.kv_cache_scheme, self.transform_config, self.online_quantization_config)
         ):
             raise ValueError("GLM5Next requires uniform untransformed channel FP8 experts")
+        if local_dp:
+            from ..glm5next_aiter import Glm5NextAiterMethod
+            return Glm5NextAiterMethod(schemes[0]['weights'], schemes[0]['input_activations'], moe)
         # Only the admitted PCP8 producer uses a per-rank LL buffer.
         from copy import copy
         sched = cfg.scheduler_config

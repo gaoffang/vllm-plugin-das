@@ -260,6 +260,33 @@ def test_empty_problem_has_empty_owned_output_without_vendor(vendor):
     assert output.shape == (0, 12) and output.dtype == torch.bfloat16
 
 
+def test_ep_forwards_global_map_and_clamp(vendor):
+    problem = _problem()
+    original = vendor.get_aiter_moe_config
+
+    def lookup(*args, **kwargs):
+        found, config = original(*args, **kwargs)
+        config.solution_type = 'triton'
+        return found, config
+
+    vendor.get_aiter_moe_config = lookup
+    selected = api.get_config(problem, use_shuffle=False, solution_type='triton')
+    prepared = api.prepare_weights(*_weights(), selected)
+    mapping = torch.tensor([-1, -1, -1, 0, 1, 2], dtype=torch.int32)
+
+    def execute(*args, **kwargs):
+        assert kwargs['global_num_experts'] == 6
+        assert kwargs['expert_map'] is mapping
+        assert kwargs['gemm1_limit'] == 10.0
+        return torch.zeros(problem.tokens, problem.n2, dtype=problem.dtype)
+
+    vendor.aiter_moe = execute
+    api.run(*_inputs(problem), prepared, selected, expert_map=mapping)
+    for bad in (mapping.long(), mapping[:3], mapping.view(2, 3)):
+        with pytest.raises(ValueError, match='global-to-local'):
+            api.run(*_inputs(problem), prepared, selected, expert_map=bad)
+
+
 def test_router_dtype_normalization_and_output_owner(vendor):
     problem = _problem()
     selected = api.get_config(problem, use_shuffle=False)
