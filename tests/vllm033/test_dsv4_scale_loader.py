@@ -359,20 +359,51 @@ def test_channel_int8_indexer_scale():
     assert name + "_inv" not in dict(model.named_parameters())
 
 
-def test_channel_int8_mtp_scale():
+def _mtp_draft(quant_config, start_layer=4):
     draft = candidate.DeepSeekV4MTP.__new__(candidate.DeepSeekV4MTP)
     torch.nn.Module.__init__(draft)
-    draft.quant_config = _ct_config()
-    draft.config = SimpleNamespace(num_hidden_layers=4, num_nextn_predict_layers=1,
+    draft.quant_config = quant_config
+    draft.config = SimpleNamespace(num_hidden_layers=start_layer, num_nextn_predict_layers=1,
                                    n_routed_experts=8, model_type="deepseek_v4")
     draft.model = torch.nn.Module()
-    draft.model.mtp_start_layer_idx = 4
+    draft.model.mtp_start_layer_idx = start_layer
     draft.model.num_mtp_layers = 1
     layer = torch.nn.Module()
-    draft.model.layers = torch.nn.ModuleDict({"4": layer})
+    draft.model.layers = torch.nn.ModuleDict({str(start_layer): layer})
     layer.mtp_block = torch.nn.Module()
     layer.mtp_block.ffn = torch.nn.Module()
     layer.mtp_block.ffn.use_mega_moe = False
+    return draft, layer
+
+
+def test_channel_fp8_mtp_fused_attention_scales(monkeypatch):
+    from hcu_vllm_das.quantization.dsv4_channel_fp8 import HcuDSV4ChannelFP8Config
+    from vllm.model_executor import parameter as parameter_owner
+    from vllm.model_executor.layers.linear import MergedColumnParallelLinear
+
+    monkeypatch.setattr(parameter_owner, "get_tensor_model_parallel_rank", lambda: 0)
+    monkeypatch.setattr(parameter_owner, "get_tensor_model_parallel_world_size", lambda: 1)
+    draft, layer = _mtp_draft(HcuDSV4ChannelFP8Config({}, [], "float-quantized"), 43)
+    linear = MergedColumnParallelLinear(16, [8, 4], bias=False, disable_tp=True)
+    scales = parameter_owner.ChannelQuantScaleParameter(
+        data=torch.zeros(12, 1), output_dim=0, weight_loader=linear.weight_loader_v2,
+    )
+    linear.register_parameter("weight_scale", scales)
+    layer.mtp_block.attn = torch.nn.Module()
+    layer.mtp_block.attn.fused_wqa_wkv = linear
+    values = torch.arange(1, 13).float().view(-1, 1)
+    loaded = draft.load_weights(iter([
+        ("mtp.0.attn.wq_a.scale", values[:8]), ("mtp.0.attn.wkv.scale", values[8:]),
+    ]))
+    name = "model.layers.43.mtp_block.attn.fused_wqa_wkv.weight_scale"
+    assert loaded == {name}
+    assert dict(draft.named_parameters())[name] is scales
+    assert name + "_inv" not in dict(draft.named_parameters())
+    torch.testing.assert_close(scales, values)
+
+
+def test_channel_int8_mtp_scale():
+    draft, layer = _mtp_draft(_ct_config())
     layer.e_proj = torch.nn.Module()
     layer.e_proj.weight_scale = torch.nn.Parameter(torch.zeros(4, 1), requires_grad=False)
     values = torch.arange(4).float().view(-1, 1)

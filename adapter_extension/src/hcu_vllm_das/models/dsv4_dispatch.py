@@ -13,7 +13,7 @@ from vllm.models.deepseek_v4.amd import model as core_model
 from vllm.models.deepseek_v4.amd import mtp as core_mtp
 
 from ..adapter_api import optional_adapter_module
-from ..dsv4_registration import is_channel_quantization
+from ..dsv4_registration import channel_quant_kind, is_channel_quantization
 from ..quantization.dsv4_scale_loader import ChannelScaleParameters, load_channel_scales
 
 
@@ -164,6 +164,7 @@ class DeepSeekV4MTP(ChannelScaleParameters, core_mtp.DeepSeekV4MTP):
                     block.h_proj.quant_method = _MTPChannelInt8Linear(method.quantization_config)
 
     def load_weights(self, weights):
-        if not _uses_channel_int8_scales(self.quant_config):
-            return super().load_weights(weights)
-        return load_channel_scales(self, core_mtp.DeepSeekV4MTP.load_weights, weights)
+        if (channel_quant_kind(self.quant_config) == "dsv4_channel_fp8"
+                or _uses_channel_int8_scales(self.quant_config)):
+            return load_channel_scales(self, core_mtp.DeepSeekV4MTP.load_weights, weights)
+        return super().load_weights(weights)

@@ -6,7 +6,16 @@ Adapter runner factory through dsv4_registration, rather than replacing each
 other's entries. Health checks retain exact entry/factory identities; a foreign
 owner or partially failed publication still requires a process restart.
 
-The shared Core-derived main/draft model wrappers enable lookup-only scale
+For BW1100 Channel-FP8 MTP (dashhub-454), retain the AMD Core MTP loader.
+The 0.28 MTP compatibility wrapper (#184) supplied scale aliases. In 0.33,
+`mtp.0.attn.wq_a.scale` and `wkv.scale` map to a fused `_inv` key, but CT
+registers `weight_scale`. Use `load_channel_scales` only during loading with
+the verified FP8 provider or existing CT INT8 path. Do not change SlimQuant
+MTP or infer the provider from a name alone. Run the fused shard regression
+in `tests/vllm033/test_dsv4_scale_loader.py`; recheck DP8/EP, MTP3, DeepGEMM,
+deepep_auto and FP8 E4M3 KV on hardware before claiming model support.
+
+The shared Core-derived main/DSpark model wrappers enable lookup-only scale
 aliases only for actual HcuDSV4SlimQuantConfig or HcuDSV4ChannelFP8Config instances.
 Other V4 quantization configurations keep the Core loader. Runner selection also
 requires the matching quant config, V4 model type and deepep_auto backend.
