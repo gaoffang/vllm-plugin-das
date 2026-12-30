@@ -17,6 +17,19 @@ with patch.object(custom_op, "op_registry", dict(custom_op.op_registry)):
     from hcu_vllm_das import glm5next_kpool as owner
 
 
+def test_local_normal_requires_adapter_admission(monkeypatch):
+    from hcu_adapter.kernels import vllm_sparse_flashmla_dtk as adapter
+    local = NS(kv_transfer_config=None)
+    admitted = Mock(return_value=True)
+    monkeypatch.setattr(adapter, '_glm5next_packed_nope', admitted)
+    monkeypatch.setattr(owner, '_device_architecture', lambda: 'gfx938')
+    assert not owner._local_normal_kpool(NS(kv_transfer_config=object()))
+    assert owner._local_normal_kpool(local)
+    admitted.assert_called_once_with(local, 'gfx938')
+    admitted.return_value = False
+    assert not owner._local_normal_kpool(local)
+
+
 @pytest.fixture
 def config(monkeypatch):
     text = NS(model_type="glm5_next_text", index_kpool=4, index_kpool_compress=True,

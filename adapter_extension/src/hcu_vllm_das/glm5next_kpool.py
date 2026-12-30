@@ -214,19 +214,31 @@ def _pooled(hidden_states, k_cache_prefix, kv_cache, q_quant, *args,
                tail_kv_cache, tail_prefix, topk_backend)
 
 
+def _local_normal_kpool(config):
+    if (config is None or getattr(config, 'kv_transfer_config', None) is not None
+            or _device_architecture() != 'gfx938'):
+        return False
+    from hcu_adapter.kernels.vllm_sparse_flashmla_dtk import _glm5next_packed_nope
+    return _glm5next_packed_nope(config, 'gfx938')
+
+
 class HcuGlm5NextKpool(native.SparseAttnIndexerKpool):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         from .glm_pd_profile import pd_role
         self._pd_forward = None
-        if (pd_role(native.get_current_vllm_config_or_none()) and _device_architecture() == "gfx938"
+        config = native.get_current_vllm_config_or_none()
+        local_dp = _local_normal_kpool(config)
+        if ((pd_role(config) or local_dp) and _device_architecture() == "gfx938"
                 and optional_custom_ops_allowed()):
             import os
             if (os.getenv("VLLM_HCU_INDEXER_KCACHE_LAYOUT") != "normal"
                     or self.use_fp4_cache or self.head_dim != 128):
-                raise ValueError("GLM P/D requires NORMAL FP8 KPool with D128")
+                raise ValueError("GLM5Next requires NORMAL FP8 KPool with D128")
             from .glm_pd_kpool import forward
             self._pd_forward = forward
+            if local_dp:
+                native.logger.info_once('GLM5Next gfx938 DP8 EP8 MTP3 using NORMAL Kpool')
         self._hcu_kpool = (
             self.tail_cache is not None and not self.use_fp4_cache
             and not self.skip_k_cache_insert and self.topk_backend == "auto"
