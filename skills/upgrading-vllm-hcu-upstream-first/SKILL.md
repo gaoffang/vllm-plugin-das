@@ -101,6 +101,8 @@ Do not register competing model wrappers or runner factories.
 ## Hy3 Channel INT8 EP8
 
 For Hy3-Channel-INT8-w8a8, read [Hy3 EP8 ownership and fallback](references/hy3-int8-ep8.md).
+Check `executed:hy3-ep8-triton` separately from Core fallback events. Only the
+measured public AITER Triton plans are eligible, not arbitrary EP8 plans.
 Do not generalize the EP2 native plan or describe the AITER backend label as proof
 of native execution. Retain failed component evidence alongside model results.
 

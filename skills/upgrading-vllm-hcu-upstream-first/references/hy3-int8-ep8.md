@@ -17,11 +17,11 @@ Trace Core's actual dispatch and final reduction before extending topology:
 local experts cannot recover off-rank routes without the matching communication
 owner. Do not fake framework capability or add an all-reduce on top of Core.
 
-## Why the native plan is refused
+## Why unqualified plans are refused
 
 The recorded AITER component recheck failed numerical comparison: 77.1% of
-elements mismatched. Preserve that RED result. The current production Plugin forces
-whole-call Core Triton fallback, even if vendor lookup returns a plan.
+elements mismatched. Preserve that RED result. The default is whole-call Core
+Triton fallback, even if vendor lookup returns a plan.
 Do not remove that guard based on a successful model startup, admit a future
 packing plan implicitly, or reuse the EP2 global ASM profile for EP8.
 
@@ -57,11 +57,24 @@ Historical HumanEval150/164 belongs only to that removed experiment.
 Historical152/164 belongs to the earlier fallback combination. Neither score
 qualifies the final current wheel. Preserve reports without combining scopes.
 
-## Review correction: production remains fallback
+## Historical review correction (e6ea5f3)
 
 The subsequent028-contract early execution branch was removed from production after review.
 It bypassed the unqualified-plan guard and omitted solution-specific expert-map and shuffle contracts.
 The exact028 helper is retained only at tools/diagnostics/hy3_dispatch_028.py for comparison, not imported by production.
-All Hy3 native plans remain refused until independently qualified; original canonical tensors reach Core fallback.
+That revision refused all Hy3 native plans and passed canonical tensors to Core fallback.
 The150/164 report describes the removed experimental path only, not the current production route.
 The independent811 tool candidate is unchanged and remains experimental.
+
+## Bounded public AITER Triton admission
+
+Require `hy_v3`, compressed-tensors, explicit `aiter`, TP8/PP1, linear EP8
+placement, no EPLB, and the exact gfx936 geometry above. Check the package
+pair and tile signatures in `int8_experts._hy3_provider_build` and
+`fused_moe_aiter._hy3_ep8_triton_plan`. Use the regular v0.33 public call
+with raw INT8 weights, FP32 channel scales, dynamic per-token activations,
+FP32 router weights and int32 global IDs/map. Do not import the 0.28 helper.
+Only M=1,8,64,120 with the measured no-shuffle configurations can qualify.
+Other Hy3 plans keep the guard. Inspect both `executed:hy3-ep8-triton` and
+`fallback:` events; they are deduplicated by problem, not per-token counters.
+Execution during graph capture alone does not prove decode coverage or speedup.

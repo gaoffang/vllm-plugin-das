@@ -253,6 +253,36 @@ def _qualified_tp1_device(device: object) -> bool:
     return str(getattr(properties, "gcnArchName", "")).strip().split(":", 1)[0] == "gfx936"
 
 
+def _hy3_ep8_triton_plan(tokens, selected, quant_config, hidden_states, w1, w2,
+                         topk_weights, topk_ids, expert_map, output_dtype):
+    if tokens in (1, 8):
+        tiles = (16, 32, 64, 1)
+    elif tokens in (64, 120):
+        tiles = (64, 64, 32, 8)
+    else:
+        return False
+    expected = dict(zip(('BLOCK_SIZE_M', 'BLOCK_SIZE_N', 'BLOCK_SIZE_K', 'GROUP_SIZE_M'), tiles))
+    expected['COMBINE_SCALE_LOAD'] = False
+    if (getattr(selected, 'config', None) != expected
+            or getattr(selected, 'quant_type', None) != 'int8_w8a8'
+            or getattr(selected, 'dtype', None) != torch.bfloat16
+            or getattr(selected, 'need_shuffle', None) is not False
+            or getattr(selected, 'need_shuffle_scale', None) is not False
+            or output_dtype != torch.bfloat16 or not quant_config.per_act_token_quant):
+        return False
+    tensors = (
+        (hidden_states, (tokens, 4096), torch.bfloat16),
+        (w1, (24, 3072, 4096), torch.int8), (w2, (24, 4096, 1536), torch.int8),
+        (quant_config.w1_scale, (24, 3072, 1), torch.float32),
+        (quant_config.w2_scale, (24, 4096, 1), torch.float32),
+        (topk_weights, (tokens, 8), torch.float32), (topk_ids, (tokens, 8), torch.int32),
+        (expert_map, (192,), torch.int32),
+    )
+    return all(isinstance(tensor, torch.Tensor) and tensor.device == hidden_states.device
+               and tensor.dtype == dtype and tensor.shape == shape and tensor.is_contiguous()
+               for tensor, shape, dtype in tensors)
+
+
 def apply_aiter_int8_moe(
     *,
     hidden_states: object,
@@ -268,6 +298,7 @@ def apply_aiter_int8_moe(
     asm_only: bool = False,
     required_vendor_solution: str | None = None,
     allow_ep_global_profile: bool = False,
+    hy3_ep8_model: bool = False,
     output: object | None = None,
     fallback_impl: Callable[..., object] | None = None,
 ) -> object:
@@ -427,7 +458,12 @@ def apply_aiter_int8_moe(
                and getattr(parallel, "ep_size", 1) == 8
                and global_num_experts == 192
                and problem[1:] == (24, 3072, 4096, 4096, 8))
-    unsupported_provider = (asm_only and solution != "asm") or hy3_ep8
+    hy3_qualified = (hy3_ep8 and hy3_ep8_model and found and not asm_only
+                     and required_vendor_solution is None and solution == 'triton'
+                     and activation_name == 'silu' and not clamped
+                     and _hy3_ep8_triton_plan(m, selected, quant_config, hidden_states,
+                                              w1, w2, topk_weights, topk_ids, expert_map, output_dtype))
+    unsupported_provider = (asm_only and solution != "asm") or (hy3_ep8 and not hy3_qualified)
     if required_vendor_solution is not None and (
         not found or unsupported_layout or unsupported_expert_map
         or unsupported_provider or solution != required_vendor_solution
@@ -471,10 +507,10 @@ def apply_aiter_int8_moe(
             raise ValueError("INT8 clamp10 requires a public AITER Triton plan")
         event = "selected:glm53-flash-clamp10" if glm_flash else "selected:deepseek-v4-clamp10"
         _record_once(logging.INFO, event, problem, solution, selected)
-    elif solution != "asm":
+    elif solution != "asm" and not hy3_qualified:
         event = "selected-vendor-required" if required_vendor_solution else "selected"
         _record_once(logging.INFO, event, problem, solution, selected)
-    return api.aiter_moe(
+    result = api.aiter_moe(
         hidden_states=hidden_states,
         w1=w1,
         w2=w2,
@@ -501,6 +537,9 @@ def apply_aiter_int8_moe(
         **({"output": output} if output is not None else {}),
         **({"fallback_impl": fallback_impl} if fallback_impl is not None else {}),
     )
+    if hy3_qualified:
+        _record_once(logging.INFO, 'executed:hy3-ep8-triton', problem, solution, selected)
+    return result
 
 
 __all__ = ["apply_aiter_int8_moe"]

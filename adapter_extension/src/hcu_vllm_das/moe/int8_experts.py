@@ -1,5 +1,8 @@
 """Named INT8 ASM experts retaining Core CT loading and prepare/finalize."""
 
+from functools import lru_cache
+from importlib.metadata import PackageNotFoundError, version
+
 import torch
 
 from vllm.model_executor.layers.fused_moe import modular_kernel as mk
@@ -67,6 +70,36 @@ def _ep_geometry(m):
     return (m.moe_parallel_config.ep_size, m.num_experts, m.num_logical_experts,
             m.num_local_experts, m.hidden_dim, m.intermediate_size_per_partition,
             m.experts_per_token)
+
+
+@lru_cache(maxsize=1)
+def _hy3_provider_build():
+    try:
+        return (version('aiter') == '0.1.9+dtk2610.torch2130.2612291926.g241f2f'
+                and version('boltops') == '0.1.0+dtk2610.2612270938.g74bb0c')
+    except PackageNotFoundError:
+        return False
+
+
+def _hy3_ep8_model(config, architecture):
+    parallel = config.moe_parallel_config
+    if not (architecture == 'gfx936' and parallel.use_ep
+            and _ep_geometry(config) == (8, 192, 192, 24, 4096, 1536, 8)
+            and config.moe_backend == 'aiter' and 0 <= parallel.ep_rank < 8
+            and parallel.tp_size == 1 and _parallel_supported(parallel)):
+        return False
+    from vllm.config.vllm import get_current_vllm_config_or_none
+
+    runtime = get_current_vllm_config_or_none()
+    model = getattr(runtime, 'model_config', None)
+    hf_config = getattr(model, 'hf_config', None)
+    topology = getattr(runtime, 'parallel_config', None)
+    return (getattr(hf_config, 'model_type', None) == 'hy_v3'
+            and getattr(model, 'quantization', None) == 'compressed-tensors'
+            and getattr(topology, 'tensor_parallel_size', None) == 8
+            and getattr(topology, 'pipeline_parallel_size', None) == 1
+            and getattr(topology, 'expert_placement_strategy', None) == 'linear'
+            and _hy3_provider_build())
 
 
 def config_rejection(config):
@@ -153,6 +186,7 @@ class HcuAiterInt8Experts(mk.FusedMoEExpertsModular):
         )):
             raise ValueError('INT8 ASM requires symmetric weights/dynamic activations without bias')
         super().__init__(moe_config, quant_config)
+        self._hy3_ep8 = _hy3_ep8_model(moe_config, published_architecture)
         self._triton_fallback = None
         if published_architecture != 'gfx936':
             return
@@ -261,6 +295,7 @@ class HcuAiterInt8Experts(mk.FusedMoEExpertsModular):
             allow_ep_global_profile=ep and self.moe_config.moe_parallel_config.ep_size == 2,
             output=output,
             fallback_impl=self._triton_fallback,
+            hy3_ep8_model=self._hy3_ep8,
         )
         if result is not output:
             output.copy_(result)
