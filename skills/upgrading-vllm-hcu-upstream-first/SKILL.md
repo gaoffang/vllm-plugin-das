@@ -14,6 +14,12 @@ parameters. Validate BF16 group scales and rebuild the kernel without
 rewriting shared storage. `tests/vllm033/test_kimi_grouped.py` covers the
 contract, not strict producer reuse or full model qualification.
 
+MiniMax M2.7 Channel FP8 on gfx938: keep `slimquant_marlin`, TP8/EP8 and
+AITER. Check the per-channel FP32 scales, global expert IDs and Core sigmoid
+routing. Do not inherit GLM's activation clamp or shuffle the checkpoint.
+Test the selection guards and EP mapping with `tests/vllm033/test_minimax_m2_fp8.py`;
+the normal serving path does not establish strict IPC support.
+
 MiMo-V2-Flash Channel INT8 on BW1000: trace `TRITON_ATTN_DIFFKV` via the
 Core registry even when the outer command names `FLASH_ATTN`. Do not change
 the global platform FP8 default. For E5M2 both the packed writer and reader

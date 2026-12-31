@@ -147,6 +147,11 @@ class SlimQuantMarlinConfig(CompressedTensorsConfig):
             method = get_quant_method(self, layer, prefix)
             if method is not None:
                 return method
+            from .quantization.minimax_m2_fp8 import minimax_method
+
+            method = minimax_method(self, layer, prefix)
+            if method is not None:
+                return method
         return super().get_quant_method(layer, prefix)
 
 
