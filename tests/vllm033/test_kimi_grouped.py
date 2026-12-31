@@ -3,6 +3,8 @@ from types import SimpleNamespace as NS
 import pytest
 import torch
 from compressed_tensors.quantization import QuantizationArgs
+from vllm.model_executor.model_loader.weight_cache.protocol import check_ipc_quant_support
+from vllm.model_executor.utils import weights_already_processed
 
 from hcu_vllm_das.moe import kimi_grouped as runtime
 from hcu_vllm_das.quantization import kimi_grouped as owner
@@ -67,6 +69,68 @@ def test_core_loading_and_storage(monkeypatch, ep):
         assert quant.w1_scale.shape == (local, 2 * width, 224)
         assert quant.w2_scale.shape == (local, 7168, width // 32)
         assert quant.use_int4_w4a16
+
+
+@pytest.mark.parametrize('ep', [False, True])
+def test_ipc_restores_kernel_without_repacking(monkeypatch, ep):
+    monkeypatch.setattr(runtime, 'is_hcu_gfx938', lambda: True)
+    moe = topology(ep)
+    layer = torch.nn.Module()
+    method = runtime.KimiGroupedMethod(QuantizationArgs(**weight()), moe)
+    layer.quant_method = method
+    check_ipc_quant_support(layer)
+    monkeypatch.setattr(method, '_setup_kernel', lambda target: None)
+    with torch.device('meta'):
+        method.create_weights(layer, moe.num_local_experts, 7168, moe.intermediate_size_per_partition, torch.bfloat16)
+        method.process_weights_after_loading(layer)
+    tensors = dict(layer.named_parameters(remove_duplicate=False))
+    versions = {key: value._version for key, value in tensors.items()}
+    restored = []
+    monkeypatch.setattr(method, '_setup_kernel', restored.append)
+    monkeypatch.setattr(runtime.CompressedTensorsWNA16MoEMethod, 'process_weights_after_loading',
+                        lambda *args: pytest.fail('second conversion of IPC tensors'))
+    with weights_already_processed():
+        method.process_weights_after_loading(layer)
+        method.process_weights_after_loading(layer)
+        assert restored == [layer, layer]
+        for key, value in tensors.items():
+            assert getattr(layer, key) is value and value._version == versions[key]
+        for name in ('w13_weight', 'w2_weight'):
+            original = getattr(layer, name)
+            setattr(layer, name, torch.nn.Parameter(original.detach(), requires_grad=False))
+            with pytest.raises(ValueError, match='shared uint8'):
+                method.process_weights_after_loading(layer)
+            setattr(layer, name, original)
+        assert restored == [layer, layer]
+
+
+@pytest.mark.parametrize('ep', [False, True])
+def test_core_ipc_alias_mapping_across_two_consumers(monkeypatch, ep):
+    from vllm.model_executor.model_loader.weight_cache.daemon import export_entries
+    from vllm.model_executor.model_loader.weight_cache.ipc_loader import IpcModelLoader
+    from vllm.model_executor.model_loader.weight_cache.protocol import WeightCacheState
+
+    producer = torch.nn.Module()
+    for name in ('w13_weight', 'w2_weight'):
+        packed = torch.nn.Parameter(torch.arange(8, dtype=torch.uint8), requires_grad=False)
+        producer.register_parameter(name + '_packed', packed)
+        producer.register_parameter(name, packed)
+    entries, aliases = export_entries(producer)
+    state = WeightCacheState(entries, aliases, {})
+    assert aliases == {'w13_weight': 'w13_weight_packed', 'w2_weight': 'w2_weight_packed'}
+    for _ in range(2):
+        consumer = torch.nn.Module()
+        method = runtime.KimiGroupedMethod(QuantizationArgs(**weight()), topology(ep))
+        bindings = []
+        monkeypatch.setattr(method, '_setup_kernel', bindings.append)
+        IpcModelLoader._apply_entries(NS(mode='zero_copy'), consumer, state, 0)
+        with weights_already_processed():
+            method.process_weights_after_loading(consumer)
+        assert bindings == [consumer]
+        for name, packed_name in aliases.items():
+            assert getattr(consumer, name) is getattr(consumer, packed_name)
+            assert getattr(consumer, name).data_ptr() == getattr(producer, name).data_ptr()
+            torch.testing.assert_close(getattr(producer, name), torch.arange(8, dtype=torch.uint8))
 
 
 @pytest.mark.parametrize('ep', [False, True])

@@ -16,6 +16,7 @@ from vllm.model_executor.layers.quantization.compressed_tensors.compressed_tenso
 from vllm.model_executor.layers.quantization.compressed_tensors.compressed_tensors_moe.compressed_tensors_moe_wna16 import (
     CompressedTensorsWNA16MoEMethod, WNA16_SUPPORTED_TYPES_MAP,
 )
+from vllm.model_executor.utils import is_weights_pre_processed
 
 from ..quantization.deepseek_v3_fp8 import is_hcu_gfx938
 
@@ -90,6 +91,8 @@ class KimiGroupedExperts(TritonWNA16Experts):
 class KimiGroupedMethod(CompressedTensorsWNA16MoEMethod):
     """Use Core's N-first uint8 storage converter, not its WNA16 dispatch."""
 
+    supports_pre_processed_weights = True
+
     def __init__(self, weight_quant, moe):
         CompressedTensorsMoEMethod.__init__(self, moe)
         self.weight_quant, self.input_quant = weight_quant, None
@@ -100,6 +103,15 @@ class KimiGroupedMethod(CompressedTensorsWNA16MoEMethod):
         self.is_marlin = self.is_transposed = False
         self.wna16_backend = WNA16MoEBackend.TRITON
         self.experts_cls = KimiGroupedExperts
+
+    def process_weights_after_loading(self, layer):
+        if not is_weights_pre_processed():
+            return super().process_weights_after_loading(layer)
+        for name in ('w13_weight', 'w2_weight'):
+            packed = getattr(layer, name + '_packed', None)
+            if packed is None or packed.dtype != torch.uint8 or getattr(layer, name, None) is not packed:
+                raise ValueError(f'Kimi IPC requires a shared uint8 parameter for {name} and {name}_packed')
+        self._setup_kernel(layer)
 
     def _setup_kernel(self, layer):
         local, width = self.moe.num_local_experts, self.moe.intermediate_size_per_partition
