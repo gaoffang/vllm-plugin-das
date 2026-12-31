@@ -98,6 +98,14 @@ For coinstalled V4 mixed SlimQuant and Channel-FP8 providers, read
 [shared registration and dispatch checks](references/dsv4-coactivation.md).
 Do not register competing model wrappers or runner factories.
 
+## Hy3 Channel FP8 TP8
+
+Keep Core HYV3 and HYV3MTP, CT loading, HND E4M3 and TP reduction. Only the
+gfx938 BF16 explicit AITER profile with local H4096/I192/E192/top8 and token
+dynamic FP8 is a candidate. Do not use it for INT8, EP or other platforms.
+Run `tests/vllm033/test_hy3_fp8.py` and requalify the package on eight cards;
+standalone numerical probes and a private overlay do not qualify the wheel.
+
 ## Hy3 Channel INT8 EP8
 
 For Hy3-Channel-INT8-w8a8, read [Hy3 EP8 ownership and fallback](references/hy3-int8-ep8.md).
