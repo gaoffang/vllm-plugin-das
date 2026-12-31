@@ -5,6 +5,11 @@ description: Upgrade or rebase the HCU vLLM plugin against an explicit official 
 
 # Upgrade the HCU plugin upstream first
 
+Kimi K2.5 / K2.7-Code on gfx938: keep the 0.33 CT group-32 W4A16 loader,
+global top-8 routing and prepare/finalize. The AITER experts accept TP8 with
+384 local experts or TP8/EP8 with 48 and an expert map. The Core WNA16
+format converter is for fresh loads only.
+
 MiMo-V2-Flash Channel INT8 on BW1000: trace `TRITON_ATTN_DIFFKV` via the
 Core registry even when the outer command names `FLASH_ATTN`. Do not change
 the global platform FP8 default. For E5M2 both the packed writer and reader

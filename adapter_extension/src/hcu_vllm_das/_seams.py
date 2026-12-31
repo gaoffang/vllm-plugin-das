@@ -145,6 +145,12 @@ def _glm5next_pd_provider():
     return Glm5NextPDConfig
 
 
+def _kimi_grouped_provider():
+    from .quantization.kimi_grouped import KimiGroupedConfig
+
+    return KimiGroupedConfig
+
+
 def _dsv4_channel_fp8_config_provider():
     from .quantization.dsv4_channel_fp8 import HcuDSV4ChannelFP8Config
 
@@ -236,6 +242,7 @@ def bind_ct_w4a8() -> None:
         additional('hcu_hy4_ct_w4a8', _hy4_ct_w4a8_config_provider)
         additional('hcu_hy4_channel_fp8', _hy4_channel_fp8_config_provider)
         additional('hcu_glm5next_pd_channel_fp8', _glm5next_pd_provider)
+        additional('hcu_kimi_grouped_w4a16', _kimi_grouped_provider)
         from importlib.util import find_spec
 
         # Each model PR can be installed independently; providers stay lazy.
